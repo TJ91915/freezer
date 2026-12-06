@@ -175,9 +175,39 @@ dialog[open]{animation:up .22s ease-out}
 .check{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-weight:500;cursor:pointer}
 .check input{width:20px;height:20px;accent-color:var(--accent)}
 
-.toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;pointer-events:none;
-  background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;transition:.25s;z-index:10;max-width:calc(100% - 32px);text-align:center}
-.toast.show{opacity:1;transform:translate(-50%,0)}
+/* Toast: a popover so it shows above an open sheet */
+.toast{position:fixed;inset:auto auto max(20px,env(safe-area-inset-bottom)) 50%;margin:0;border:0;overflow:visible;
+  transform:translate(-50%,20px);opacity:0;pointer-events:none;display:flex;align-items:center;gap:12px;
+  background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;transition:opacity .25s,transform .25s;z-index:30;
+  width:max-content;max-width:calc(100% - 32px);text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.toast[popover]:not(:popover-open){display:none}
+.toast button{border:0;background:none;color:#8fd0ff;font-weight:700;padding:2px 4px;cursor:pointer;text-transform:uppercase;letter-spacing:.04em;font-size:13px}
+@media (prefers-color-scheme: dark){.toast button{color:#1d5f8a}}
+
+/* Chooser (opened by the NFC tag) */
+.chooser{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;
+  padding:max(28px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom))}
+.ch-in{max-width:440px;margin:0 auto;display:flex;flex-direction:column;gap:12px;min-height:100%;justify-content:center}
+.ch-k{margin:0;color:var(--muted);font-weight:600}
+.chooser h1{margin:0 0 10px;font-size:32px}
+.choice{display:flex;align-items:center;gap:16px;width:100%;text-align:left;cursor:pointer;padding:20px;border-radius:18px;
+  border:1px solid var(--line);background:var(--surface);box-shadow:0 4px 14px rgba(20,45,65,.08);transition:transform .15s}
+.choice:active{transform:scale(.98)}
+.choice .ce{font-size:38px;line-height:1;flex:none}
+.choice b{display:block;font-size:20px}
+.choice small{display:block;color:var(--muted);font-size:14px;margin-top:2px}
+.choice small.urgent{color:color-mix(in srgb,var(--soon) 70%,var(--ink));font-weight:600}
+.ch-skip{align-self:center;margin-top:6px}
+
+/* Eating list + "added" panel */
+.eatmode{padding:20px 20px max(22px,env(safe-area-inset-bottom));position:relative}
+.eatmode h2,.done h2{font-family:var(--serif);font-size:24px;margin:0 0 12px;font-weight:600}
+.eatmode .search{position:sticky;top:0;z-index:1}
+.eatmode .item .loc{font-weight:600}
+.done{padding:30px 20px max(22px,env(safe-area-inset-bottom));text-align:center;position:relative}
+.done .tick{font-size:54px;line-height:1}
+.done p{color:var(--muted);margin:0}
 </style>
 </head>
 <body>
@@ -216,7 +246,17 @@ dialog[open]{animation:up .22s ease-out}
 
 <button class="fab" id="fab" hidden>＋ Add food</button>
 <dialog id="sheet" aria-labelledby="sheetTitle"><div id="sheetBody"></div></dialog>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="toast" id="toast" popover="manual" role="status" aria-live="polite"></div>
+
+<div class="chooser" id="chooser" hidden>
+  <div class="ch-in">
+    <p class="ch-k">🧊 <span id="chTitle">Freezer</span></p>
+    <h1>What are you doing?</h1>
+    <button class="choice" data-choose="log"><span class="ce">📥</span><span><b>Logging</b><small>Putting food in</small></span></button>
+    <button class="choice" data-choose="eat"><span class="ce">🍽️</span><span><b>Eating</b><small id="chEat">Taking food out</small></span></button>
+    <button class="choice" data-choose="check"><span class="ce">👀</span><span><b>Checking</b><small id="chCheck">Seeing what's there</small></span></button>
+  </div>
+</div>
 <datalist id="names"></datalist>
 
 <script>
@@ -314,10 +354,20 @@ function inText(days){
 const unitText = (n, u) => n === 1 ? (ONE[u] || u) : u;
 const qtyText = it => { const n = Number(it.qty) || 1; return `${n} ${unitText(n, it.unit || 'portions')}`; };
 
-let toastTimer;
-function toast(msg){
-  const el = $('#toast'); el.textContent = msg; el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+let toastTimer, toastAction = null;
+/** Short message at the bottom. With an action ({label, fn}) it shows a button, e.g. Undo. */
+function toast(msg, action, ms){
+  const el = $('#toast');
+  toastAction = action || null;
+  el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button" data-toast-act>${esc(action.label)}</button>` : ''}`;
+  try { if (el.showPopover) { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } } catch {}
+  requestAnimationFrame(() => el.classList.add('show'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, ms || (action ? 5000 : 2800));
+}
+function hideToast(){
+  const el = $('#toast'); el.classList.remove('show'); toastAction = null;
+  setTimeout(() => { try { if (!el.classList.contains('show') && el.matches(':popover-open')) el.hidePopover(); } catch {} }, 260);
 }
 
 /* ===== State ===== */
@@ -370,7 +420,11 @@ function render(){
   $('#ownerBtn').textContent = owner ? 'Owner ✓' : 'Owner';
   $('#fab').hidden = !owner;
   $('#names').innerHTML = [...new Set(items.map(i => i.name))].map(n => `<option value="${esc(n)}">`).join('');
-  renderEat(); renderChips(); renderFreezer(); renderList(); renderUpdated();
+  $('#chTitle').textContent = data.title || 'Freezer';
+  $('#chEat').textContent = soon ? `${soon} thing${soon === 1 ? '' : 's'} to eat soon` : 'Taking food out';
+  $('#chEat').classList.toggle('urgent', !!soon);
+  $('#chCheck').textContent = `${plural(items.length, 'thing')} in there`;
+  renderEat(); renderChips(); renderFreezer(); renderList(); renderUpdated(); renderEatSheet();
 }
 
 function renderEat(){
@@ -559,15 +613,121 @@ async function submitForm(f){
     if (id) await write({action:'update', id, item:v}, () => { Object.assign(findItem(id), v); return 'Saved'; });
     else await write({action:'add', item:v}, () => { data.items.push({...v, id:'d' + Date.now()}); return 'Added ' + v.name; });
     store.set('freezer:lastDrawer', v.drawer);
-    if (id) openDetail(id); else $('#sheet').close();
+    if (id) openDetail(id); else showAdded(v);
   } catch (e) {
     btn.disabled = false; btn.textContent = id ? 'Save' : 'Add';
   }
 }
 
+/** After adding: offer to log the next thing straight away. */
+function showAdded(v){
+  $('#sheetBody').innerHTML = `<div class="done">
+    <button type="button" class="close" aria-label="Close" data-close>×</button>
+    <div class="tick" aria-hidden="true">${esc(cat(v.category).emoji)}</div>
+    <h2 id="sheetTitle">Added ${esc(v.name)}</h2>
+    <p>${esc(qtyText(v))} · ${esc(drawerName(v.drawer))}</p>
+    <div class="actions"><button type="button" class="btn" data-close>Done</button>
+      <button type="button" class="btn primary" data-add-another>Add another</button></div></div>`;
+  if (!$('#sheet').open) $('#sheet').showModal();
+  $('[data-add-another]').focus();
+}
+
+/* ===== Eating: tap to take one, with Undo ===== */
+let eatQuery = '', pending = null;
+const UNDO_MS = 5000;
+
+function openEat(){
+  eatQuery = '';
+  $('#sheetBody').innerHTML = `<div class="eatmode">
+    <button type="button" class="close" aria-label="Close" data-close>×</button>
+    <h2 id="sheetTitle">What are you taking out?</h2>
+    <input class="search" id="eatSearch" type="search" placeholder="Search" autocomplete="off" aria-label="Search">
+    <ul class="items" id="eatList"></ul>
+    <p class="fine">Tap something to take one out. Things to eat first are at the top.</p></div>`;
+  renderEatSheet();
+  if (!$('#sheet').open) $('#sheet').showModal();
+}
+
+function renderEatSheet(){
+  const ul = $('#eatList');
+  if (!ul || !data) return;
+  const words = eatQuery.split(/\s+/).filter(Boolean);
+  const list = (data.items || []).filter(it => {
+    const hay = [it.name, it.category, it.notes].join(' ').toLowerCase();
+    return words.every(w => hay.includes(w));
+  }).sort(byBest);
+  ul.innerHTML = list.length ? list.map(it => {
+    const st = status(it);
+    const sub = [qtyText(it), drawers().find(d => d.n === Number(it.drawer))?.name].filter(Boolean).join(' · ');
+    return `<li><button class="item" data-eat="${esc(it.id)}" aria-label="${esc(`Take one ${it.name}, ${qtyText(it)} left`)}">
+      <span class="thumb s-${st.k}">${esc(cat(it.category).emoji)}</span>
+      <span class="txt"><span class="t1">${esc(it.name)}</span><span class="t2">${esc(sub)}</span></span>
+      <span class="loc s-${st.k}">${esc(st.k === 'ok' ? '' : st.short)}</span></button></li>`;
+  }).join('') : `<li><p class="empty-msg">${(data.items || []).length ? 'Nothing matches.' : 'The freezer is empty.'}</p></li>`;
+}
+
+/** Takes one out of d (the page's copy of the freezer). Returns the message to show. */
+function applyTake(d, id){
+  const it = (d.items || []).find(x => String(x.id) === String(id));
+  if (!it) return '';
+  const n = (Number(it.qty) || 1) - 1;
+  if (n <= 0) { d.items = d.items.filter(x => x !== it); return `That was the last of the ${it.name}`; }
+  it.qty = n;
+  return `Took one · ${qtyText(it)} of ${it.name} left`;
+}
+
+/** Shows the change at once, but only saves it after a few seconds so Undo needs nothing from the sheet. */
+function eatOne(id){
+  if (pending) flushPending();
+  const it = findItem(id); if (!it) return;
+  const snapshot = {...it}, index = data.items.indexOf(it);
+  const msg = applyTake(data, id);
+  pending = {id: String(id), snapshot, index, timer: setTimeout(() => flushPending(), UNDO_MS)};
+  render();
+  toast(msg, {label:'Undo', fn: undoEat}, UNDO_MS);
+}
+
+function undoEat(){
+  const p = pending; if (!p) return;
+  clearTimeout(p.timer); pending = null;
+  const it = findItem(p.id);
+  if (it) it.qty = p.snapshot.qty;
+  else data.items.splice(Math.min(p.index, data.items.length), 0, p.snapshot);
+  render(); toast('Put back');
+}
+
+/** Sends a waiting "take" to the sheet. keepalive lets it finish even if the phone locks or the tab closes. */
+function flushPending(keepalive){
+  const p = pending; if (!p) return;
+  clearTimeout(p.timer); pending = null;
+  if (toastAction && toastAction.fn === undoEat) hideToast();
+  if (isDemo) return;
+  api({action:'take', id:p.id, pin: pin()}, keepalive)
+    .then(r => { setData(r.data); render(); })
+    .catch(e => { toast(`Couldn’t save ${p.snapshot.name}: ${e.message}`); load(true); });
+}
+
+/** Takes fresh data from the sheet, keeping any take that's still waiting for its Undo time to run out. */
+function setData(d){
+  data = d; updatedAt = Date.now();
+  if (pending) applyTake(data, pending.id);
+  store.set(CACHE_KEY, {data: d, at: updatedAt});
+}
+
+/* ===== Chooser (the NFC tag opens the page with ?tag) ===== */
+let ready;
+async function choose(what){
+  if (what === 'check') { $('#chooser').hidden = true; return; }
+  await ready;
+  if (!data) return toast('Couldn’t load the freezer. Check your connection.');
+  if (!owner && !(await unlock())) return;
+  $('#chooser').hidden = true;
+  if (what === 'log') openForm(); else openEat();
+}
+
 /* ===== Owner actions ===== */
-async function api(body){
-  const r = await fetch(API_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(body)});
+async function api(body, keepalive){
+  const r = await fetch(API_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(body), keepalive: !!keepalive});
   const j = await r.json();
   if (!j.ok) throw new Error(j.error || 'Request failed');
   return j;
@@ -580,7 +740,7 @@ async function write(body, demo){
     if (isDemo) msg = demo();
     else {
       const r = await api({...body, pin: pin()});
-      data = r.data; msg = r.message; updatedAt = Date.now(); store.set(CACHE_KEY, {data, at: updatedAt});
+      setData(r.data); msg = r.message;
     }
     render(); toast(msg);
   } catch (e) {
@@ -644,8 +804,7 @@ async function load(quiet){
       catch (e) { if (/PIN/i.test(e.message)) { store.del(PIN_KEY); owner = false; } else throw e; }
     }
     if (!d) { const r = await fetch(API_URL + '?t=' + Date.now()); d = await r.json(); owner = false; }
-    data = d; updatedAt = Date.now();
-    store.set(CACHE_KEY, {data: d, at: updatedAt});
+    setData(d);
     render();
     if (!quiet) toast('Up to date');
   } catch (e) {
@@ -663,8 +822,7 @@ async function unlock(){
   }
   try {
     const r = await api({action:'data', pin: p});
-    store.set(PIN_KEY, p); owner = true; data = r.data; updatedAt = Date.now();
-    store.set(CACHE_KEY, {data, at: updatedAt}); render(); toast('Owner mode on'); return true;
+    store.set(PIN_KEY, p); owner = true; setData(r.data); render(); toast('Owner mode on'); return true;
   } catch (e) { toast(/PIN/i.test(e.message) ? 'Wrong PIN' : 'Couldn’t check PIN'); return false; }
 }
 
@@ -690,6 +848,10 @@ document.addEventListener('click', e => {
   const v = t.closest('[data-view]');
   if (v) { setView(v.dataset.view); return; }
   if (t.closest('[data-close]')) { $('#sheet').close(); return; }
+  const ch = t.closest('[data-choose]'); if (ch) { choose(ch.dataset.choose); return; }
+  const ea = t.closest('[data-eat]'); if (ea) { eatOne(ea.dataset.eat); return; }
+  if (t.closest('[data-add-another]')) { openForm(); return; }
+  if (t.closest('[data-toast-act]')) { const a = toastAction; hideToast(); if (a) a.fn(); return; }
   const tk = t.closest('[data-take]'); if (tk) { take(tk.dataset.take, tk); return; }
   const bn = t.closest('[data-bin]'); if (bn) { bin(bn.dataset.bin, bn); return; }
   const ed = t.closest('[data-edit]'); if (ed) { openForm(ed.dataset.edit); return; }
@@ -719,10 +881,15 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => { if ($('#itemForm')?.contains(e.target)) { if (e.target.name === 'category') formCatPicked = true; updateHint(); } });
 $('#sheet').addEventListener('click', e => { if (e.target === $('#sheet')) $('#sheet').close(); });
 $('#search').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); renderFreezer(); renderList(); });
+document.addEventListener('input', e => { if (e.target.id === 'eatSearch') { eatQuery = e.target.value.trim().toLowerCase(); renderEatSheet(); } });
 $('#refresh').addEventListener('click', () => load(false));
 $('#ownerBtn').addEventListener('click', toggleOwner);
 $('#fab').addEventListener('click', () => openForm());
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#sheet').open) load(true); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushPending(true);           // phone locked or app switched: save now
+  else if (!$('#sheet').open) load(true);
+});
+window.addEventListener('pagehide', () => flushPending(true));
 setInterval(renderUpdated, 30000);
 
 /* ===== Boot: show saved copy instantly, then refresh ===== */
@@ -733,7 +900,10 @@ setInterval(renderUpdated, 30000);
     const c = store.get(CACHE_KEY);
     if (c && c.data) { data = c.data; owner = !!(c.data.owner && pin()); updatedAt = c.at; render(); }
   }
-  await load(true);
+  // The NFC tag opens …/?tag, which asks what you're doing first.
+  $('#chooser').hidden = !new URLSearchParams(location.search).has('tag');
+  ready = load(true);
+  await ready;
   // A second tag or home-screen shortcut can open …/#add to jump straight to the Add form.
   if (location.hash === '#add' && data) {
     history.replaceState(null, '', location.pathname + location.search);
