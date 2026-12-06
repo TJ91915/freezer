@@ -718,7 +718,7 @@ function setData(d){
 let ready;
 async function choose(what){
   if (what === 'check') { $('#chooser').hidden = true; return; }
-  await ready;
+  if (!data) { toast('Loading the freezer…', null, 20000); await ready; hideToast(); }
   if (!data) return toast('Couldn’t load the freezer. Check your connection.');
   if (!owner && !(await unlock())) return;
   $('#chooser').hidden = true;
